@@ -46,13 +46,15 @@ export async function POST(request: NextRequest) {
         name: variantA.name || 'Variant A',
         impressions: Number(variantA.impressions) || 0,
         clicks: Number(variantA.clicks) || 0,
-        conversions: Number(variantA.conversions) || 0
+        conversions: Number(variantA.conversions) || 0,
+        spend: Number(variantA.spend) || 0
       },
       variantB: {
         name: variantB.name || 'Variant B',
         impressions: Number(variantB.impressions) || 0,
         clicks: Number(variantB.clicks) || 0,
-        conversions: Number(variantB.conversions) || 0
+        conversions: Number(variantB.conversions) || 0,
+        spend: Number(variantB.spend) || 0
       }
     });
 

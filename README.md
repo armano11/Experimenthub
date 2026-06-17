@@ -15,12 +15,14 @@ The application is integrated with **NVIDIA NIM Llama 3.1 70B** to generate high
 
 ### 2. Interactive Timeline & Variant Analysis
 * **Timeline Feed**: A scrollable history feed of all experiments with live search and filter controls (by status and experiment type).
-* **Live Metric Editor**: Update variant impressions, clicks, and conversions on the fly. Calculations for CTR, Conversion Rates, Relative Uplift, Winner, and Statistical Confidence adjust in real-time.
+* **Performance Marketing Stats**: Tracks **Spend**, **Cost Per Click (CPC)**, and **Cost Per Acquisition (CPA)** for each variant.
+* **Rigorous A/B Testing Mathematics**: Employs a Z-test utilizing the **Abramowitz & Stegun approximation** to determine statistical confidence and significance percentage rather than simple rule-of-thumb thresholds.
+* **Live Metric Editor**: Update variant impressions, clicks, conversions, and spend on the fly. Calculations for CTR, Conversion Rates, Relative Uplift, CPC, CPA, Winner, and Statistical Confidence adjust in real-time.
 * **Administrative Controls**: Duplicate experiments with one click, export all records to a Sheets-compatible CSV, or delete experiments.
 
 ### 3. NVIDIA NIM Llama 3.1 AI Copilot
-* **AI Copy Suggestions**: Input an experiment hypothesis, click **Suggest Variants**, and Llama 3.1 will suggest three optimized A/B creative/hook variant names. Click any suggestion to instantly auto-populate the form.
-* **AI Strategic Audit**: Packages all database records (impressions, CTRs, conversion rates, relative uplifts, and category breakdowns) and prompts Llama 3.1 70B to generate a professional performance marketing audit report.
+* **AI Copy Suggestions**: Input an experiment hypothesis, click **Suggest Variants**, and Llama 3.1 will suggest optimized A/B creative/hook variant names. Click any suggestion to instantly auto-populate the form.
+* **AI Strategic Audit**: Packages database records (impressions, CTRs, conversion rates, spend, CPC, CPA, relative uplifts, and category breakdowns) and prompts Llama 3.1 70B to generate a professional performance marketing audit report.
 
 ### 4. Automated Insights
 * **Win Rates & Confidence Trends**: Aggregates general statistics regarding Variant B win rates and statistical confidence distribution.
@@ -86,9 +88,9 @@ The application is integrated with **NVIDIA NIM Llama 3.1 70B** to generate high
 │   │   │   ├── analyze-experiments/route.ts  # Generates Llama 3.1 marketing audit
 │   │   │   └── generate-variants/route.ts    # Generates variant name suggestions
 │   │   ├── dashboard/route.ts               # Fetches aggregated statistics
-│   │   └── experiments/                     # CRUD API routes for experiments
-│   ├── dashboard/page.tsx                   # Main metrics and charts page
-│   ├── experiments/page.tsx                 # Timeline and A/B test detail workspace
+│   ├── experiments/
+│   │   ├── ExperimentsClient.tsx            # Main interactive timeline Client view
+│   │   └── page.tsx                         # Timeline entrypoint (forces dynamic)
 │   ├── insights/page.tsx                    # Insights dashboard and AI Copilot Audit
 │   ├── globals.css                          # Global styles with Tailwind v4 theme
 │   └── layout.tsx                           # Global layout and navigation header

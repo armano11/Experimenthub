@@ -31,10 +31,18 @@ export function initializeDatabase(): void {
       impressions INTEGER NOT NULL DEFAULT 0,
       clicks INTEGER NOT NULL DEFAULT 0,
       conversions INTEGER NOT NULL DEFAULT 0,
+      spend REAL NOT NULL DEFAULT 0.0,
       variantType TEXT NOT NULL,
       FOREIGN KEY (experimentId) REFERENCES experiments (id) ON DELETE CASCADE
     );
   `);
+
+  try {
+    db.exec('ALTER TABLE variants ADD COLUMN spend REAL DEFAULT 0.0');
+  } catch (error) {
+    // Column already exists, ignore
+  }
+
   console.log('Database initialized.');
 }
 

@@ -10,6 +10,7 @@ export interface Experiment {
   winner?: 'A' | 'B' | null;
   improvement?: number;
   confidence?: 'high' | 'medium' | 'low';
+  confidenceScore?: number;
 }
 
 export interface Variant {
@@ -19,6 +20,7 @@ export interface Variant {
   impressions: number;
   clicks: number;
   conversions: number;
+  spend: number;
   variantType: 'A' | 'B';
 }
 

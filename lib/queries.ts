@@ -22,6 +22,7 @@ interface VariantRow {
   impressions: number;
   clicks: number;
   conversions: number;
+  spend: number;
   variantType: string;
 }
 
@@ -49,6 +50,7 @@ function rowToVariant(row: VariantRow): Variant {
     impressions: row.impressions,
     clicks: row.clicks,
     conversions: row.conversions,
+    spend: row.spend ?? 0,
     variantType: row.variantType as 'A' | 'B'
   };
 }
@@ -62,19 +64,60 @@ function getVariantsForExperiment(experimentId: number): { variantA: Variant; va
   };
 }
 
-function toExperimentWithVariants(row: ExperimentRow): ExperimentWithVariants {
-  const variants = getVariantsForExperiment(row.id);
-  return {
-    ...rowToExperiment(row),
-    ...variants
+function calculateZTest(
+  successesA: number,
+  trialsA: number,
+  successesB: number,
+  trialsB: number
+): { zScore: number; confidenceLevel: number } {
+  if (trialsA <= 0 || trialsB <= 0) {
+    return { zScore: 0, confidenceLevel: 0 };
+  }
+
+  const pA = successesA / trialsA;
+  const pB = successesB / trialsB;
+
+  const pooledP = (successesA + successesB) / (trialsA + trialsB);
+  if (pooledP <= 0 || pooledP >= 1) {
+    return { zScore: 0, confidenceLevel: 0 };
+  }
+
+  const se = Math.sqrt(pooledP * (1 - pooledP) * (1 / trialsA + 1 / trialsB));
+  if (se === 0) {
+    return { zScore: 0, confidenceLevel: 0 };
+  }
+
+  const z = (pB - pA) / se;
+  
+  // Calculate two-tailed p-value using Abramowitz & Stegun normal CDF approximation
+  const normalCDF = (val: number): number => {
+    const p = 0.2316419;
+    const b1 = 0.319381530;
+    const b2 = -0.356563782;
+    const b3 = 1.781477937;
+    const b4 = -1.821255978;
+    const b5 = 1.330274429;
+    
+    const absZ = Math.abs(val);
+    const t = 1.0 / (1.0 + p * absZ);
+    const cdf = 1.0 - (1.0 / Math.sqrt(2 * Math.PI)) * Math.exp(-0.5 * absZ * absZ) * 
+                (b1 * t + b2 * Math.pow(t, 2) + b3 * Math.pow(t, 3) + b4 * Math.pow(t, 4) + b5 * Math.pow(t, 5));
+    
+    return val >= 0 ? cdf : 1.0 - cdf;
   };
+
+  const cdfZ = normalCDF(Math.abs(z));
+  const twoTailedP = 2 * (1 - cdfZ);
+  const confidenceLevel = 1 - twoTailedP;
+
+  return { zScore: z, confidenceLevel };
 }
 
 // Calculate metrics automatically based on variants
 export function calculateMetrics(
   variantA: { impressions: number; clicks: number; conversions: number },
   variantB: { impressions: number; clicks: number; conversions: number }
-): { winner: 'A' | 'B' | null; improvement: number; confidence: 'high' | 'medium' | 'low' } {
+): { winner: 'A' | 'B' | null; improvement: number; confidence: 'high' | 'medium' | 'low'; confidenceScore: number } {
   const ctrA = variantA.impressions > 0 ? (variantA.clicks / variantA.impressions) * 100 : 0;
   const ctrB = variantB.impressions > 0 ? (variantB.clicks / variantB.impressions) * 100 : 0;
 
@@ -89,7 +132,6 @@ export function calculateMetrics(
 
   let winner: 'A' | 'B' | null = null;
   let improvement = 0;
-  let confidence: 'high' | 'medium' | 'low' = 'low';
 
   if (crB > crA) {
     winner = 'B';
@@ -99,10 +141,26 @@ export function calculateMetrics(
     improvement = crB > 0 ? ((crA - crB) / crB) * 100 : 0;
   }
 
-  const diff = Math.abs(crA - crB);
-  if (diff > 15) {
+  // Determine which metric to evaluate for statistical significance
+  // Prefer conversions. If conversions are 0, fallback to clicks.
+  let successesA = variantA.conversions;
+  let successesB = variantB.conversions;
+  let trialsA = variantA.clicks > 0 ? variantA.clicks : variantA.impressions;
+  let trialsB = variantB.clicks > 0 ? variantB.clicks : variantB.impressions;
+
+  if (successesA === 0 && successesB === 0) {
+    successesA = variantA.clicks;
+    successesB = variantB.clicks;
+    trialsA = variantA.impressions;
+    trialsB = variantB.impressions;
+  }
+
+  const { confidenceLevel } = calculateZTest(successesA, trialsA, successesB, trialsB);
+
+  let confidence: 'high' | 'medium' | 'low' = 'low';
+  if (confidenceLevel >= 0.95) {
     confidence = 'high';
-  } else if (diff >= 5) {
+  } else if (confidenceLevel >= 0.90) {
     confidence = 'medium';
   } else {
     confidence = 'low';
@@ -111,7 +169,21 @@ export function calculateMetrics(
   return {
     winner,
     improvement: Math.round(improvement * 100) / 100,
-    confidence
+    confidence,
+    confidenceScore: Math.round(confidenceLevel * 1000) / 10
+  };
+}
+
+function toExperimentWithVariants(row: ExperimentRow): ExperimentWithVariants {
+  const variants = getVariantsForExperiment(row.id);
+  const metrics = calculateMetrics(variants.variantA, variants.variantB);
+  return {
+    ...rowToExperiment(row),
+    winner: metrics.winner,
+    improvement: metrics.improvement,
+    confidence: metrics.confidence,
+    confidenceScore: metrics.confidenceScore,
+    ...variants
   };
 }
 
@@ -153,8 +225,8 @@ export function createExperiment(data: CreateExperimentData): ExperimentWithVari
   `);
 
   const insertVariant = db.prepare(`
-    INSERT INTO variants (experimentId, name, impressions, clicks, conversions, variantType)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO variants (experimentId, name, impressions, clicks, conversions, spend, variantType)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
 
   db.exec('BEGIN TRANSACTION');
@@ -179,6 +251,7 @@ export function createExperiment(data: CreateExperimentData): ExperimentWithVari
       data.variantA.impressions,
       data.variantA.clicks,
       data.variantA.conversions,
+      data.variantA.spend ?? 0.0,
       'A'
     );
 
@@ -188,6 +261,7 @@ export function createExperiment(data: CreateExperimentData): ExperimentWithVari
       data.variantB.impressions,
       data.variantB.clicks,
       data.variantB.conversions,
+      data.variantB.spend ?? 0.0,
       'B'
     );
 
@@ -216,13 +290,14 @@ export function updateExperiment(
       if (currentA) {
         db.prepare(`
           UPDATE variants 
-          SET name = ?, impressions = ?, clicks = ?, conversions = ?
+          SET name = ?, impressions = ?, clicks = ?, conversions = ?, spend = ?
           WHERE id = ?
         `).run(
           data.variantA.name ?? currentA.name,
           data.variantA.impressions !== undefined ? data.variantA.impressions : currentA.impressions,
           data.variantA.clicks !== undefined ? data.variantA.clicks : currentA.clicks,
           data.variantA.conversions !== undefined ? data.variantA.conversions : currentA.conversions,
+          data.variantA.spend !== undefined ? data.variantA.spend : (currentA.spend ?? 0.0),
           currentA.id
         );
       }
@@ -233,13 +308,14 @@ export function updateExperiment(
       if (currentB) {
         db.prepare(`
           UPDATE variants 
-          SET name = ?, impressions = ?, clicks = ?, conversions = ?
+          SET name = ?, impressions = ?, clicks = ?, conversions = ?, spend = ?
           WHERE id = ?
         `).run(
           data.variantB.name ?? currentB.name,
           data.variantB.impressions !== undefined ? data.variantB.impressions : currentB.impressions,
           data.variantB.clicks !== undefined ? data.variantB.clicks : currentB.clicks,
           data.variantB.conversions !== undefined ? data.variantB.conversions : currentB.conversions,
+          data.variantB.spend !== undefined ? data.variantB.spend : (currentB.spend ?? 0.0),
           currentB.id
         );
       }
@@ -322,8 +398,8 @@ export function autoSeedIfEmpty(): void {
         status: 'completed' as const,
         startDate: '2026-05-01',
         notes: 'Tested against generic intro',
-        variantA: { name: 'Control - Generic Intro', impressions: 15000, clicks: 4200, conversions: 180 },
-        variantB: { name: 'Test - Dramatic Question', impressions: 15500, clicks: 5100, conversions: 310 }
+        variantA: { name: 'Control - Generic Intro', impressions: 15000, clicks: 4200, conversions: 180, spend: 320 },
+        variantB: { name: 'Test - Dramatic Question', impressions: 15500, clicks: 5100, conversions: 310, spend: 350 }
       },
       {
         name: 'Creator Thumbnail Test',
@@ -332,8 +408,8 @@ export function autoSeedIfEmpty(): void {
         status: 'completed' as const,
         startDate: '2026-05-10',
         notes: 'Split test across all video categories',
-        variantA: { name: 'Control - Product Only', impressions: 45000, clicks: 1350, conversions: 85 },
-        variantB: { name: 'Test - Creator + Product', impressions: 45000, clicks: 1890, conversions: 142 }
+        variantA: { name: 'Control - Product Only', impressions: 45000, clicks: 1350, conversions: 85, spend: 500 },
+        variantB: { name: 'Test - Creator + Product', impressions: 45000, clicks: 1890, conversions: 142, spend: 500 }
       },
       {
         name: 'Drama Caption Test',
@@ -342,8 +418,8 @@ export function autoSeedIfEmpty(): void {
         status: 'completed' as const,
         startDate: '2026-05-15',
         notes: 'Tested on reaction content',
-        variantA: { name: 'Control - Descriptive', impressions: 22000, clicks: 2200, conversions: 140 },
-        variantB: { name: 'Test - Drama Captions', impressions: 22000, clicks: 2400, conversions: 280 }
+        variantA: { name: 'Control - Descriptive', impressions: 22000, clicks: 2200, conversions: 140, spend: 200 },
+        variantB: { name: 'Test - Drama Captions', impressions: 22000, clicks: 2400, conversions: 280, spend: 200 }
       },
       {
         name: 'Audience Segment Test',
@@ -352,8 +428,8 @@ export function autoSeedIfEmpty(): void {
         status: 'completed' as const,
         startDate: '2026-05-20',
         notes: 'Retargeting vs lookalike vs cold',
-        variantA: { name: 'Control - Cold Audience', impressions: 35000, clicks: 700, conversions: 42 },
-        variantB: { name: 'Test - Warm Audience', impressions: 18000, clicks: 1080, conversions: 108 }
+        variantA: { name: 'Control - Cold Audience', impressions: 35000, clicks: 700, conversions: 42, spend: 400 },
+        variantB: { name: 'Test - Warm Audience', impressions: 18000, clicks: 1080, conversions: 108, spend: 250 }
       },
       {
         name: 'Tutorial Hook Test',
@@ -362,8 +438,8 @@ export function autoSeedIfEmpty(): void {
         status: 'active' as const,
         startDate: '2026-06-01',
         notes: 'In progress - gathering data',
-        variantA: { name: 'Control - Feature Overview', impressions: 8500, clicks: 2100, conversions: 95 },
-        variantB: { name: 'Test - Problem First', impressions: 8200, clicks: 2460, conversions: 130 }
+        variantA: { name: 'Control - Feature Overview', impressions: 8500, clicks: 2100, conversions: 95, spend: 180 },
+        variantB: { name: 'Test - Problem First', impressions: 8200, clicks: 2460, conversions: 130, spend: 180 }
       },
       {
         name: 'Product Thumbnail A/B',
@@ -372,8 +448,8 @@ export function autoSeedIfEmpty(): void {
         status: 'active' as const,
         startDate: '2026-06-05',
         notes: 'E-commerce vertical test',
-        variantA: { name: 'Control - Single Product', impressions: 12000, clicks: 600, conversions: 48 },
-        variantB: { name: 'Test - Before/After', impressions: 11800, clicks: 830, conversions: 72 }
+        variantA: { name: 'Control - Single Product', impressions: 12000, clicks: 600, conversions: 48, spend: 150 },
+        variantB: { name: 'Test - Before/After', impressions: 11800, clicks: 830, conversions: 72, spend: 150 }
       },
       {
         name: 'Bio Caption Test',
@@ -382,8 +458,8 @@ export function autoSeedIfEmpty(): void {
         status: 'completed' as const,
         startDate: '2026-05-25',
         notes: 'Lifestyle creator test',
-        variantA: { name: 'Control - Informational', impressions: 28000, clicks: 2800, conversions: 190 },
-        variantB: { name: 'Test - Personal Story', impressions: 28000, clicks: 3100, conversions: 350 }
+        variantA: { name: 'Control - Informational', impressions: 28000, clicks: 2800, conversions: 190, spend: 220 },
+        variantB: { name: 'Test - Personal Story', impressions: 28000, clicks: 3100, conversions: 350, spend: 240 }
       },
       {
         name: 'Cold Audience Test',
@@ -392,8 +468,8 @@ export function autoSeedIfEmpty(): void {
         status: 'active' as const,
         startDate: '2026-06-10',
         notes: 'B2B campaign test',
-        variantA: { name: 'Control - Broad Targeting', impressions: 20000, clicks: 400, conversions: 24 },
-        variantB: { name: 'Test - Interest Targeted', impressions: 19500, clicks: 585, conversions: 47 }
+        variantA: { name: 'Control - Broad Targeting', impressions: 20000, clicks: 400, conversions: 24, spend: 300 },
+        variantB: { name: 'Test - Interest Targeted', impressions: 19500, clicks: 585, conversions: 47, spend: 300 }
       },
       {
         name: 'Series Hook Test',
@@ -402,8 +478,8 @@ export function autoSeedIfEmpty(): void {
         status: 'completed' as const,
         startDate: '2026-05-05',
         notes: 'Part of 3-video series',
-        variantA: { name: 'Control - Direct Start', impressions: 11000, clicks: 3300, conversions: 165 },
-        variantB: { name: 'Test - Series Tease', impressions: 11000, clicks: 3850, conversions: 220 }
+        variantA: { name: 'Control - Direct Start', impressions: 11000, clicks: 3300, conversions: 165, spend: 120 },
+        variantB: { name: 'Test - Series Tease', impressions: 11000, clicks: 3850, conversions: 220, spend: 140 }
       },
       {
         name: 'Lifestyle Thumbnail',
@@ -412,8 +488,8 @@ export function autoSeedIfEmpty(): void {
         status: 'active' as const,
         startDate: '2026-06-12',
         notes: 'Home decor niche',
-        variantA: { name: 'Control - Product Focus', impressions: 7500, clicks: 375, conversions: 22 },
-        variantB: { name: 'Test - Lifestyle Context', impressions: 7200, clicks: 504, conversions: 43 }
+        variantA: { name: 'Control - Product Focus', impressions: 7500, clicks: 375, conversions: 22, spend: 90 },
+        variantB: { name: 'Test - Lifestyle Context', impressions: 7200, clicks: 504, conversions: 43, spend: 90 }
       }
     ];
 

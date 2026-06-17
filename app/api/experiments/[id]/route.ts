@@ -57,13 +57,15 @@ export async function PUT(
         name: variantA.name,
         impressions: variantA.impressions !== undefined ? Number(variantA.impressions) : undefined,
         clicks: variantA.clicks !== undefined ? Number(variantA.clicks) : undefined,
-        conversions: variantA.conversions !== undefined ? Number(variantA.conversions) : undefined
+        conversions: variantA.conversions !== undefined ? Number(variantA.conversions) : undefined,
+        spend: variantA.spend !== undefined ? Number(variantA.spend) : undefined
       } : undefined,
       variantB: variantB ? {
         name: variantB.name,
         impressions: variantB.impressions !== undefined ? Number(variantB.impressions) : undefined,
         clicks: variantB.clicks !== undefined ? Number(variantB.clicks) : undefined,
-        conversions: variantB.conversions !== undefined ? Number(variantB.conversions) : undefined
+        conversions: variantB.conversions !== undefined ? Number(variantB.conversions) : undefined,
+        spend: variantB.spend !== undefined ? Number(variantB.spend) : undefined
       } : undefined
     });
 
